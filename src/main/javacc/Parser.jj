@@ -80,7 +80,7 @@ SKIP :
 	| < "//" (~["\n", "\r"])* >
 
 	//Comentario de bloque: /* ... */ (puede ocupar varias lineas)
-    | < "/*" ( ~["*"] | ("*")+ ~["*", "/"] )* ("*")+ "/" >
+    | < "/*" ( ~["*"] | ("*")+ ~["*", "/"] )*  "*/" >
 }
 
 //Tiene que estar el analizador en modo pánico
@@ -143,6 +143,7 @@ TOKEN :
       < VARIABLE: "var" >
       | < FUNCTION: "func" >
       | < CONSTANT: "const" >
+      | < RETURN: "return">
 }
 
 TOKEN :
