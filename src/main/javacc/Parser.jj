@@ -3,8 +3,8 @@
 
     javacc Parser.jj
     javac *.java
-    java Parser prueba1.txt
-    java Parser prueba2.txt
+    java Parser codigo_funcional.nc
+    java Parser codigo_errores.nc
  */
 
 options
