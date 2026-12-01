@@ -1,6 +1,6 @@
 @var: int num = 5;
 
-@if num = 5
+@if num == 5
 {
     @tools->puts("Es un 5");
 }
@@ -52,12 +52,12 @@
 {
     @if num1 >= 6
     {
-        return true;
+        @return true;
     }
 
     @else
     {
-        return false;
+        @return false;
     }
 
 }

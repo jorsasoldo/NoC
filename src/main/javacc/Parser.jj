@@ -5,6 +5,10 @@
     javac *.java
     java Parser codigo_funcional.nc
     java Parser codigo_errores.nc
+
+    Para ver la generacion de arbol:
+
+    java Parser codigo_funcional.nc -arbol
  */
 
 options
@@ -16,44 +20,122 @@ PARSER_BEGIN(Parser)
 
 public class Parser
 {
-        static String nombre_token(int tipo) throws Exception
-        {
-            for(java.lang.reflect.Field f : ParserConstants.class.getFields())
-                if(f.getType() == int.class && f.getInt(null) == tipo)
-                    return f.getName();
+    //Construccion del arbol de derivacion
 
-            return "?";
+    private final java.util.ArrayDeque<Arbol_derivacion.Nodo> pila = new java.util.ArrayDeque<Arbol_derivacion.Nodo>();
+    private Token ultimo; //ultimo token ya colgado en el arbol
+    private Arbol_derivacion.Nodo raiz;
+
+    public Arbol_derivacion.Nodo getRaiz()
+    {
+        return raiz;
+    }
+
+    //Se llama al entrar a un no terminal
+    //Cuelga los tokens pendientes del padre y abre el nodo nuevo
+    private void abrir(String nombre)
+    {
+        if(ultimo == null)
+            ultimo = token;
+
+        Arbol_derivacion.Nodo n = new Arbol_derivacion.Nodo(nombre, false);
+
+        if(!pila.isEmpty())
+        {
+            volcar();
+            pila.peek().hijos.add(n);
         }
 
-          public static void main(String[] args) throws Exception
-          {
-              Parser parser = new Parser(new java.io.FileReader(args[0]));
+        pila.push(n);
+    }
 
-              Tabla_errores errores = new Tabla_errores();
-              Tabla_simbolos simbolos = new Tabla_simbolos();
+    //Se llama al terminar un no terminal
+    //Cuelga sus tokens pendientes y lo cierra
+    private void cerrar()
+    {
+        volcar();
 
-              Token t;
+        raiz = pila.pop();
+    }
 
-              System.out.printf("%-15s %-18s %s%n", "TOKEN", "LEXEMA", "POSICION");
+    //Los tokens consumidos desde la ultima vez pertenecen al nodo que esta en el tope de la pila
+    private void volcar()
+    {
+        while(ultimo != token)
+        {
+            ultimo = ultimo.next;
 
-              while((t = parser.getNextToken()).kind != ParserConstants.EOF)
-              {
-                  //Un token de error se registra y no continua al parser (incluye tambien enteros fuera de rango)
-                  if(errores.procesar(t))
-                      continue;
+            pila.peek().hijos.add(Arbol_derivacion.hoja(ultimo));
+        }
+    }
 
-                  //Un identificador valido se registra en la tabla de simbolos
-                  if(t.kind == ParserConstants.ID)
-                      simbolos.registrar(t);
+    static String nombre_token(int tipo)
+    {
+        for(java.lang.reflect.Field f : ParserConstants.class.getFields())
+        {
+            try
+            {
+                if(f.getType() == int.class && f.getInt(null) == tipo)
+                    return f.getName();
+            }
 
-                  System.out.printf("%-15s %-18s L%d C%d%n",nombre_token(t.kind), t.image, t.beginLine, t.beginColumn);
+            catch(IllegalAccessException e) { }
+        }
 
-              }
+        return "?";
+    }
 
-              simbolos.imprimir();
-              errores.imprimir();
+    static boolean tiene(String[] args, String opcion)
+    {
+        for(int i = 1; i < args.length; i++)
+            if(args[i].equals(opcion))
+                return true;
 
-          }
+        return false;
+    }
+
+    public static void main(String[] args) throws Exception
+    {
+        boolean ver_tokens = tiene(args, "-tokens");
+        boolean ver_arbol = tiene(args, "-arbol");
+
+        Tabla_errores errores = new Tabla_errores();
+        Tabla_simbolos simbolos = new Tabla_simbolos();
+
+        //El filtro se coloca entre el lexer y el parser
+        Filtro_lexico fuente = new Filtro_lexico(new SimpleCharStream(new java.io.FileReader(args[0])), errores, simbolos, ver_tokens);
+
+        Parser parser = new Parser(fuente);
+
+        try
+        {
+            parser.Programa();
+
+            System.out.println("Analisis sintactico: el programa es sintacticamente correcto.");
+
+            if(ver_arbol)
+            {
+                String salida = args[0] + ".mmd";
+
+                System.out.println();
+                System.out.println("=== ARBOL DE DERIVACION ===");
+                Arbol_derivacion.imprimir(parser.getRaiz());
+
+                Arbol_derivacion.guardar_mermaid(parser.getRaiz(), salida);
+
+                System.out.println("Nodos del arbol: " + Arbol_derivacion.contar(parser.getRaiz()));
+                System.out.println("Codigo Mermaid guardado en: " + salida);
+            }
+        }
+
+        catch(ParseException e)
+        {
+            System.out.println("ERROR SINTACTICO: " + e.getMessage());
+        }
+
+        simbolos.imprimir();
+        errores.imprimir();
+    }
 }
 
 PARSER_END(Parser)
@@ -194,7 +276,9 @@ TOKEN :
 TOKEN :
 {
       //Signos de operacion
-      < PLUS: "+" >
+      < INC: "++" >
+      | < DEC: "--" >
+      | < PLUS: "+" >
       | < MINUS: "-" >
       | < STAR: "*" >
       | < SLASH: "/" >
@@ -242,3 +326,394 @@ TOKEN :
 
 //NOTA CLASE PARA TABLA SIMBOLOS Y OTRA PARA CLASE ERRORES
 //UNA CLASE TIPO SIMBOLO PARA GENERALIZAR
+
+
+//ANALIZADOR SINTACTICO
+
+//GRAMATICAS LIBRES DE CONTEXTO
+
+//Estructura del programa
+
+void Programa() : { abrir("Programa"); }
+{
+    ( ListaGlobal() <EOF> )
+    { cerrar(); }
+}
+
+void ListaGlobal() : { abrir("ListaGlobal"); }
+{
+    ( Global() ListaGlobal() )?
+    { cerrar(); }
+}
+
+void Global() : { abrir("Global"); }
+{
+    (
+          <AT> GlobalArroba()
+        | SentID()
+    )
+    { cerrar(); }
+}
+
+void GlobalArroba() : { abrir("GlobalArroba"); }
+{
+    (
+          DeclaracionFunc()
+        | SentArroba()
+    )
+    { cerrar(); }
+}
+
+void ListaSentencias() : { abrir("ListaSentencias"); }
+{
+    ( Sentencia() ListaSentencias() )?
+    { cerrar(); }
+}
+
+void Sentencia() : { abrir("Sentencia"); }
+{
+    (
+          <AT> SentArroba()
+        | SentID()
+    )
+    { cerrar(); }
+}
+
+void SentArroba() : { abrir("SentArroba"); }
+{
+    (
+          DeclaracionVar()
+        | DeclaracionConst()
+        | SentenciaIf()
+        | SentenciaSwitch()
+        | SentenciaFor()
+        | SentenciaWhile()
+        | SentenciaDoWhile()
+        | Return()
+        | LlamadaTools() TerminadorSentencia()
+    )
+    { cerrar(); }
+}
+
+void TerminadorSentencia() : { abrir("TerminadorSentencia"); }
+{
+    ( <SEPARATOR> )
+    { cerrar(); }
+}
+
+void SentID() : { abrir("SentID"); }
+{
+    ( <ID> RestoSentID() )
+    { cerrar(); }
+}
+
+void RestoSentID() : { abrir("RestoSentID"); }
+{
+    (
+          <VALUE_ASSIGN> Expresion() TerminadorSentencia()
+        | <PARAM_OPEN> ListaArgs() <PARAM_CLOSE> TerminadorSentencia()
+    )
+    { cerrar(); }
+}
+
+//Declaraciones
+
+void TipoDato() : { abrir("TipoDato"); }
+{
+    ( <INTEGER> | <FLOAT> | <BOOLEAN> | <CHARACTER> | <STRING> )
+    { cerrar(); }
+}
+
+void DeclaracionVar() : { abrir("DeclaracionVar"); }
+{
+    ( <VARIABLE> <TYPE_ASSIGN> TipoDato() <ID> InicOpt() TerminadorSentencia() )
+    { cerrar(); }
+}
+
+void InicOpt() : { abrir("InicOpt"); }
+{
+    ( <VALUE_ASSIGN> Expresion() )?
+    { cerrar(); }
+}
+
+void DeclaracionConst() : { abrir("DeclaracionConst"); }
+{
+    ( <CONSTANT> <TYPE_ASSIGN> TipoDato() <ID> <VALUE_ASSIGN> Expresion() TerminadorSentencia() )
+    { cerrar(); }
+}
+
+void DeclaracionFunc() : { abrir("DeclaracionFunc"); }
+{
+    ( <FUNCTION> <TYPE_ASSIGN> TipoDato() <ID> ParamsOpt() Bloque() )
+    { cerrar(); }
+}
+
+void ParamsOpt() : { abrir("ParamsOpt"); }
+{
+    ( <PARAM_OPEN> ListaParam() <PARAM_CLOSE> )?
+    { cerrar(); }
+}
+
+void ListaParam() : { abrir("ListaParam"); }
+{
+    ( TipoDato() <ID> RestoParams() )?
+    { cerrar(); }
+}
+
+void RestoParams() : { abrir("RestoParams"); }
+{
+    ( <COMMA> TipoDato() <ID> RestoParams() )?
+    { cerrar(); }
+}
+
+void Bloque() : { abrir("Bloque"); }
+{
+    ( <OPEN> ListaSentencias() <CLOSE> )
+    { cerrar(); }
+}
+
+//Estructuras de control
+
+void SentenciaIf() : { abrir("SentenciaIf"); }
+{
+    ( <IF> Expresion() Bloque() OptElse() )
+    { cerrar(); }
+}
+
+//"@else" son dos tokens (AT y ELSE) y AT tambien inicia una sentencia nueva
+//se necesitan 2 tokens de vista adelantada
+void OptElse() : { abrir("OptElse"); }
+{
+    ( LOOKAHEAD(2) <AT> <ELSE> Bloque() )?
+    { cerrar(); }
+}
+
+void SentenciaSwitch() : { abrir("SentenciaSwitch"); }
+{
+    ( <SWITCH> Expresion() <OPEN> ListaCasos() OptDefault() <CLOSE> )
+    { cerrar(); }
+}
+
+void ListaCasos() : { abrir("ListaCasos"); }
+{
+    ( CasoSwitch() ListaCasos() )?
+    { cerrar(); }
+}
+
+void OptDefault() : { abrir("OptDefault"); }
+{
+    ( CasoDefault() )?
+    { cerrar(); }
+}
+
+void CasoSwitch() : { abrir("CasoSwitch"); }
+{
+    ( <CASE> Literal() <TYPE_ASSIGN> ListaSentencias() )
+    { cerrar(); }
+}
+
+void CasoDefault() : { abrir("CasoDefault"); }
+{
+    ( <DEFAULT_CASE> <TYPE_ASSIGN> ListaSentencias() )
+    { cerrar(); }
+}
+
+void SentenciaFor() : { abrir("SentenciaFor"); }
+{
+    ( <FOR> InitFor() <SEPARATOR> Expresion() <SEPARATOR> PasoFor() Bloque() )
+    { cerrar(); }
+}
+
+void InitFor() : { abrir("InitFor"); }
+{
+    (
+          <AT> <VARIABLE> <TYPE_ASSIGN> TipoDato() <ID> <VALUE_ASSIGN> Expresion()
+        | <ID> <VALUE_ASSIGN> Expresion()
+    )
+    { cerrar(); }
+}
+
+void PasoFor() : { abrir("PasoFor"); }
+{
+    ( <ID> RestoPaso() )
+    { cerrar(); }
+}
+
+void RestoPaso() : { abrir("RestoPaso"); }
+{
+    (
+          <INC>
+        | <DEC>
+        | <VALUE_ASSIGN> Expresion()
+    )
+    { cerrar(); }
+}
+
+void SentenciaWhile() : { abrir("SentenciaWhile"); }
+{
+    ( <WHILE> Expresion() Bloque() )
+    { cerrar(); }
+}
+
+void SentenciaDoWhile() : { abrir("SentenciaDoWhile"); }
+{
+    ( <DO> Bloque() <AT> <WHILE> Expresion() TerminadorSentencia() )
+    { cerrar(); }
+}
+
+void Return() : { abrir("Return"); }
+{
+    ( <RETURN> OptExpresion() TerminadorSentencia() )
+    { cerrar(); }
+}
+
+void OptExpresion() : { abrir("OptExpresion"); }
+{
+    ( Expresion() )?
+    { cerrar(); }
+}
+
+/* ---------- Llamadas a la libreria tools ---------- */
+
+void LlamadaTools() : { abrir("LlamadaTools"); }
+{
+    ( <TOOLS> <SELECTOR> FuncionTools() <PARAM_OPEN> ListaArgs() <PARAM_CLOSE> )
+    { cerrar(); }
+}
+
+void FuncionTools() : { abrir("FuncionTools"); }
+{
+    ( <ADD> | <SUBS> | <MULT> | <DIV> | <PRINTF> | <PUTS> )
+    { cerrar(); }
+}
+
+void ListaArgs() : { abrir("ListaArgs"); }
+{
+    ( Expresion() RestoArgs() )?
+    { cerrar(); }
+}
+
+void RestoArgs() : { abrir("RestoArgs"); }
+{
+    ( <COMMA> Expresion() RestoArgs() )?
+    { cerrar(); }
+}
+
+//Expresiones
+
+void Expresion() : { abrir("Expresion"); }
+{
+    ( ExpOr() )
+    { cerrar(); }
+}
+
+void ExpOr() : { abrir("ExpOr"); }
+{
+    ( ExpAnd() RestoOr() )
+    { cerrar(); }
+}
+
+void RestoOr() : { abrir("RestoOr"); }
+{
+    ( <OR> ExpAnd() RestoOr() )?
+    { cerrar(); }
+}
+
+void ExpAnd() : { abrir("ExpAnd"); }
+{
+    ( ExpRel() RestoAnd() )
+    { cerrar(); }
+}
+
+void RestoAnd() : { abrir("RestoAnd"); }
+{
+    ( <AND> ExpRel() RestoAnd() )?
+    { cerrar(); }
+}
+
+void ExpRel() : { abrir("ExpRel"); }
+{
+    ( ExpArit() OptRel() )
+    { cerrar(); }
+}
+
+void OptRel() : { abrir("OptRel"); }
+{
+    ( OpRel() ExpArit() )?
+    { cerrar(); }
+}
+
+void OpRel() : { abrir("OpRel"); }
+{
+    ( <LT> | <GT> | <LE> | <GE> | <EQ> | <NE> )
+    { cerrar(); }
+}
+
+void ExpArit() : { abrir("ExpArit"); }
+{
+    ( Termino() RestoArit() )
+    { cerrar(); }
+}
+
+void RestoArit() : { abrir("RestoArit"); }
+{
+    ( OpSuma() Termino() RestoArit() )?
+    { cerrar(); }
+}
+
+void OpSuma() : { abrir("OpSuma"); }
+{
+    ( <PLUS> | <MINUS> )
+    { cerrar(); }
+}
+
+void Termino() : { abrir("Termino"); }
+{
+    ( Unario() RestoTermino() )
+    { cerrar(); }
+}
+
+void RestoTermino() : { abrir("RestoTermino"); }
+{
+    ( OpMult() Unario() RestoTermino() )?
+    { cerrar(); }
+}
+
+void OpMult() : { abrir("OpMult"); }
+{
+    ( <STAR> | <SLASH> )
+    { cerrar(); }
+}
+
+void Unario() : { abrir("Unario"); }
+{
+    (
+          <NOT> Unario()
+        | <MINUS> Unario()
+        | Factor()
+    )
+    { cerrar(); }
+}
+
+void Factor() : { abrir("Factor"); }
+{
+    (
+          <PARAM_OPEN> Expresion() <PARAM_CLOSE>
+        | Literal()
+        | <ID> LlamadaOpt()
+        | <AT> LlamadaTools()
+    )
+    { cerrar(); }
+}
+
+void LlamadaOpt() : { abrir("LlamadaOpt"); }
+{
+    ( <PARAM_OPEN> ListaArgs() <PARAM_CLOSE> )?
+    { cerrar(); }
+}
+
+void Literal() : { abrir("Literal"); }
+{
+    ( <INT_LITERAL> | <FLOAT_LITERAL> | <CHAR_LITERAL> | <STRING_LITERAL> | <BOOLEAN_VALUE> )
+    { cerrar(); }
+}
