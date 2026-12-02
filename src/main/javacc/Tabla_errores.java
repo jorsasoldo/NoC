@@ -1,3 +1,4 @@
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -8,6 +9,7 @@ public class Tabla_errores
 {
     public static final String LEXICO = "LEXICO";
     public static final String SINTACTICO = "SINTACTICO";
+    public static final String SEMANTICO = "SEMANTICO";
     public static final String INTERNO = "INTERNO";
 
     private final List<Error_compilador> errores = new ArrayList<>();
@@ -20,10 +22,10 @@ public class Tabla_errores
         return tipo == ParserConstants.UNKNOWN || tipo == ParserConstants.ERR_STRING_UNCLOSED || tipo == ParserConstants.ERR_NUMBER || tipo == ParserConstants.ERR_ID || tipo == ParserConstants.ERR_CHAR_LENGTH || tipo == ParserConstants.ERR_CHAR_UNCLOSED || tipo == ParserConstants.ERR_COMMENT_UNCLOSED;
     }
 
-    //Revisa un token si es error (o un entero fuera de rango) lo registra y retorna true
+    //Revisa un token si es error lexico, lo registra y retorna true
     public boolean procesar(Token t)
     {
-        if(es_error(t.kind) || (t.kind == ParserConstants.INT_LITERAL && entero_fuera_de_rango(t.image)))
+        if(es_error(t.kind))
         {
             registrar(t);
 
@@ -52,28 +54,19 @@ public class Tabla_errores
             case ParserConstants.ERR_CHAR_UNCLOSED:
                 return ParserConstants.CHAR_LITERAL;
 
-            case ParserConstants.INT_LITERAL: //entero fuera de rango: sigue siendo un entero para el parser
-                return ParserConstants.INT_LITERAL;
-
             default: //UNKNOWN y comentario sin cerrar
                 return -1;
         }
     }
 
-    //Un int es de 32 bits: max 2147483647
-    private static boolean entero_fuera_de_rango(String texto)
+    //Un int es de 32 bits: de -2147483648 a 2147483647
+    //Con el signo '-' pegado al literal el limite llega a 2147483648 (el '-' es un token aparte, por eso el parser avisa si lo hay)
+    public static boolean entero_fuera_de_rango(String texto, boolean negativo)
     {
-        try
-        {
-            Integer.parseInt(texto);
+        BigInteger valor = new BigInteger(texto);
+        BigInteger limite = BigInteger.valueOf(negativo ? 2147483648L : 2147483647L);
 
-            return false;
-        }
-
-        catch(NumberFormatException e)
-        {
-            return true;
-        }
+        return valor.compareTo(limite) > 0;
     }
 
     //Acorta el lexema para que la tabla no se rompa con textos largos o de varias lineas
@@ -121,11 +114,6 @@ public class Tabla_errores
                 descripcion = "Caracter sin cerrar (falta la comilla simple final)";
                 break;
 
-            case ParserConstants.INT_LITERAL:
-                codigo = "LEX-07";
-                descripcion = "Entero fuera de rango (maximo 2147483647)";
-                break;
-
             case ParserConstants.ERR_COMMENT_UNCLOSED:
                 codigo = "LEX-08";
                 descripcion = "Comentario de bloque sin cerrar (falta */)";
@@ -137,6 +125,14 @@ public class Tabla_errores
         }
 
         agregar(LEXICO, codigo, descripcion, t.image, t.beginLine, t.beginColumn);
+    }
+
+    //ERRORES SEMANTICOS (SEM-xx)
+    public void registrar_rango(Token t, boolean negativo)
+    {
+        String rango = negativo ? "minimo -2147483648" : "maximo 2147483647";
+
+        agregar(SEMANTICO, "SEM-01", "Entero fuera de rango (" + rango + ")", t.image, t.beginLine, t.beginColumn);
     }
 
     //Red de seguridad: un TokenMgrError que no paso por ningun patron de error
@@ -369,6 +365,6 @@ public class Tabla_errores
         for(Error_compilador e : ordenados)
             System.out.printf("%-8s %-16s L%-3d C%-4d %s%n", e.codigo, e.lexema, e.linea, e.columna, e.descripcion);
 
-        System.out.println("Total de errores: " + errores.size() + " (lexicos: " + contar(LEXICO) + ", sintacticos: " + contar(SINTACTICO) + ", internos: " + contar(INTERNO) + ")");
+        System.out.println("Total de errores: " + errores.size() + " (lexicos: " + contar(LEXICO) + ", sintacticos: " + contar(SINTACTICO) + ", semanticos: " + contar(SEMANTICO) + ", internos: " + contar(INTERNO) + ")");
     }
 }

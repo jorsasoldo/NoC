@@ -90,6 +90,7 @@ public class Parser
     private Token ultima_cabeza; //token donde quedo el parser en la ultima recuperacion (garantiza progreso)
     private int llaves = 0; //llaves '{' abiertas que aun no se cierran
     private boolean tope_alcanzado = false;
+    private boolean contexto_float = false; //true mientras se analiza la inicializacion de una variable float (un entero grande ahi es valido)
 
     private Filtro_lexico fuente()
     {
@@ -115,7 +116,7 @@ public class Parser
         return tipo == AT || tipo == ID || tipo == CLOSE || tipo == EOF;
     }
 
-    //Registra el error, salvo que sea el mismo de antes o una cascada del error anterior
+    //Registra el error, salvo que sea el mismo de antes, una cascada del error anterior o consecuencia de un error lexico
     private void reportar(ParseException e)
     {
         Tabla_errores errores = fuente().errores();
@@ -124,9 +125,13 @@ public class Parser
         boolean duplicado = (ofensor != null && ofensor == ultimo_ofensor);
         boolean cascada = (fuente().entregados - marca_error) < 2;   //el error esta pegado al anterior: es consecuencia
 
+        //El parser fallo justo despues de una cadena/char sin cerrar que se trago el ';' o el ')' hasta el fin de linea:
+        //lo que "falta" esta dentro del lexema, el error ya quedo registrado como lexico
+        boolean consecuencia_lexica = (e.currentToken != null && e.currentToken == fuente().ultimo_tragon);
+
         ultimo_ofensor = ofensor;
 
-        if(tope_alcanzado || duplicado || cascada)
+        if(tope_alcanzado || duplicado || cascada || consecuencia_lexica)
             return;
 
         errores.registrar_sintactico(e);
@@ -145,6 +150,8 @@ public class Parser
     private void recuperar(ParseException e, int nivel, int llaves_inicio, boolean global)
     {
         reportar(e);
+
+        contexto_float = false;     //si el error ocurrio dentro de una inicializacion float, el contexto no debe quedar activo
 
         while(pila.size() > nivel)
             pila.pop();
@@ -238,6 +245,18 @@ public class Parser
 
             } while(prof > 0);
         }
+    }
+
+    //SEM-01: entero fuera del rango de 32 bits. Se valida aqui (y no en el lexer) porque depende del contexto:
+    //  - un '-' delante permite llegar a -2147483648
+    //  - dentro de la inicializacion de un float un entero grande es valido (se convierte a float)
+    private void validar_entero(Token t, boolean negativo)
+    {
+        if(contexto_float)
+            return;
+
+        if(Tabla_errores.entero_fuera_de_rango(t.image, negativo))
+            fuente().errores().registrar_rango(t, negativo);
     }
 
     //Falta el '}' (o hay basura antes de el): se salta hasta el '}' que cierra este bloque
@@ -380,7 +399,17 @@ public class Parser
             }
 
             if(ver_traza)
+            {
                 matriz.traza(args[0]);
+
+                //La traza no es el analisis completo: no debe leerse como "el programa esta bien"
+                if(errores.hayErrores())
+                {
+                    System.out.println();
+                    System.out.println("AVISO: la traza LL(1) solo revisa la estructura. Los errores lexicos le llegan ya sustituidos por tokens validos y no ve los semanticos.");
+                    System.out.println("       El analisis completo encontro " + errores.total() + " error(es) (lexicos: " + errores.contar(Tabla_errores.LEXICO) + ", sintacticos: " + errores.contar(Tabla_errores.SINTACTICO) + ", semanticos: " + errores.contar(Tabla_errores.SEMANTICO) + "): ver TABLA DE ERRORES.");
+                }
+            }
         }
     }
 }
@@ -559,7 +588,8 @@ TOKEN :
       //LEX-06: char sin cerrar: 'a
       | < ERR_CHAR_UNCLOSED: "'" (~["'", "\n", "\r"])* >
 
-      //LEX-07: el rango del int (maximo 2147483647) se valida en Tabla_errores.procesar() porque un patron no puede comparar valores numericos
+      //LEX-07 (ya no existe): el rango del int es SEM-01 y lo valida el parser (validar_entero), porque el lexema
+      //2147483648 cumple el patron de INT_LITERAL y el limite depende del signo '-' y del tipo declarado
 
       //LEX-08: comentario de bloque sin cerrar (llega hasta el final del archivo)
       | < ERR_COMMENT_UNCLOSED: "/*" ( ~["*"] | ("*")+ ~["*", "/"] )* ("*")* >
@@ -712,7 +742,7 @@ void TipoDato() : { abrir("TipoDato"); }
 
 void DeclaracionVar() : { abrir("DeclaracionVar"); }
 {
-    ( <VARIABLE> <TYPE_ASSIGN> TipoDato() <ID> InicOpt() TerminadorSentencia() )
+    ( <VARIABLE> <TYPE_ASSIGN> TipoDato() { contexto_float = (token.kind == FLOAT); } <ID> InicOpt() { contexto_float = false; } TerminadorSentencia() )
     { cerrar(); }
 }
 
@@ -724,7 +754,7 @@ void InicOpt() : { abrir("InicOpt"); }
 
 void DeclaracionConst() : { abrir("DeclaracionConst"); }
 {
-    ( <CONSTANT> <TYPE_ASSIGN> TipoDato() <ID> <VALUE_ASSIGN> Expresion() TerminadorSentencia() )
+    ( <CONSTANT> <TYPE_ASSIGN> TipoDato() { contexto_float = (token.kind == FLOAT); } <ID> <VALUE_ASSIGN> Expresion() { contexto_float = false; } TerminadorSentencia() )
     { cerrar(); }
 }
 
@@ -814,7 +844,7 @@ void OptDefault() : { abrir("OptDefault"); }
 
 void CasoSwitch() : { abrir("CasoSwitch"); }
 {
-    ( <CASE> Literal() <TYPE_ASSIGN> ListaSentencias() )
+    ( <CASE> Literal(false) <TYPE_ASSIGN> ListaSentencias() )
     { cerrar(); }
 }
 
@@ -833,7 +863,7 @@ void SentenciaFor() : { abrir("SentenciaFor"); }
 void InitFor() : { abrir("InitFor"); }
 {
     (
-          <AT> <VARIABLE> <TYPE_ASSIGN> TipoDato() <ID> <VALUE_ASSIGN> Expresion()
+          <AT> <VARIABLE> <TYPE_ASSIGN> TipoDato() { contexto_float = (token.kind == FLOAT); } <ID> <VALUE_ASSIGN> Expresion() { contexto_float = false; }
         | <ID> <VALUE_ASSIGN> Expresion()
     )
     { cerrar(); }
@@ -949,16 +979,17 @@ void Termino() : { abrir("Termino"); }
     { cerrar(); }
 }
 
-void Factor() : { abrir("Factor"); }
+//El '-' unario se le avisa a Primario: "-2147483648" es un entero valido aunque 2147483648 solo no lo sea
+void Factor() : { abrir("Factor"); boolean negativo = false; }
 {
-    ( [ <MINUS> | <NOT> ] Primario() )
+    ( [ <MINUS> { negativo = true; } | <NOT> ] Primario(negativo) )
     { cerrar(); }
 }
 
-void Primario() : { abrir("Primario"); }
+void Primario(boolean negativo) : { abrir("Primario"); }
 {
     (
-          Literal()
+          Literal(negativo)
         | <ID> [ <PARAM_OPEN> ListaArgs() <PARAM_CLOSE> ]
         | <AT> LlamadaTools()
         | <PARAM_OPEN> Expresion() <PARAM_CLOSE>
@@ -966,8 +997,14 @@ void Primario() : { abrir("Primario"); }
     { cerrar(); }
 }
 
-void Literal() : { abrir("Literal"); }
+void Literal(boolean negativo) : { abrir("Literal"); Token t; }
 {
-    ( <INT_LITERAL> | <FLOAT_LITERAL> | <CHAR_LITERAL> | <STRING_LITERAL> | <BOOLEAN_VALUE> )
+    (
+          t = <INT_LITERAL> { validar_entero(t, negativo); }
+        | <FLOAT_LITERAL>
+        | <CHAR_LITERAL>
+        | <STRING_LITERAL>
+        | <BOOLEAN_VALUE>
+    )
     { cerrar(); }
 }
