@@ -13,6 +13,15 @@
     Para comprobar la eliminacion de ambiguedad (precedencia y @else):
 
     java Parser prueba_ambiguedad.nc -arbol
+
+    Para ver la matriz predictiva LL(1) (producciones, FIRST, FOLLOW, matriz y verificacion)
+    y guardar matriz_predictiva.csv y first_follow.csv:
+
+    java Parser codigo_funcional.nc -matriz
+
+    Para ver la traza del analisis LL(1) dirigido por la matriz (pila, token y accion):
+
+    java Parser prueba_traza.nc -traza
  */
 
 options
@@ -102,6 +111,8 @@ public class Parser
     {
         boolean ver_tokens = tiene(args, "-tokens");
         boolean ver_arbol = tiene(args, "-arbol");
+        boolean ver_matriz = tiene(args, "-matriz");
+        boolean ver_traza = tiene(args, "-traza");
 
         Tabla_errores errores = new Tabla_errores();
         Tabla_simbolos simbolos = new Tabla_simbolos();
@@ -139,6 +150,24 @@ public class Parser
 
         simbolos.imprimir();
         errores.imprimir();
+
+        //Matriz predictiva LL(1)
+        if(ver_matriz || ver_traza)
+        {
+            Matriz_predictiva matriz = new Matriz_predictiva();
+
+            if(ver_matriz)
+            {
+                matriz.imprimir();
+                matriz.guardar_csv("matriz_predictiva.csv", "first_follow.csv");
+
+                System.out.println();
+                System.out.println("Archivos guardados: matriz_predictiva.csv, first_follow.csv");
+            }
+
+            if(ver_traza)
+                matriz.traza(args[0]);
+        }
     }
 }
 
