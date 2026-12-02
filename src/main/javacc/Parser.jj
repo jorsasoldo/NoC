@@ -82,6 +82,196 @@ public class Parser
         }
     }
 
+
+    private static final int MAX_ERRORES = 50;
+
+    private int marca_error = -100;  //tokens entregados cuando termino la ultima recuperacion
+    private Token ultimo_ofensor; //ultimo token ofensor ya reportado (evita reportar dos veces lo mismo)
+    private Token ultima_cabeza; //token donde quedo el parser en la ultima recuperacion (garantiza progreso)
+    private int llaves = 0; //llaves '{' abiertas que aun no se cierran
+    private boolean tope_alcanzado = false;
+
+    private Filtro_lexico fuente()
+    {
+        return (Filtro_lexico) token_source;
+    }
+
+    //Lo que cierra una lista de sentencias: '}' y los casos del switch
+    private boolean sigue_sentencia()
+    {
+        int k = getToken(1).kind;
+
+        return k != CLOSE && k != EOF && k != CASE && k != DEFAULT_CASE;
+    }
+
+    private boolean sigue_global()
+    {
+        return getToken(1).kind != EOF;
+    }
+
+    //Despues de un ';' faltante, estos tokens indican que ya empezo otra sentencia (o termino el bloque)
+    private static boolean inicio_de_sentencia(int tipo)
+    {
+        return tipo == AT || tipo == ID || tipo == CLOSE || tipo == EOF;
+    }
+
+    //Registra el error, salvo que sea el mismo de antes o una cascada del error anterior
+    private void reportar(ParseException e)
+    {
+        Tabla_errores errores = fuente().errores();
+        Token ofensor = (e.currentToken != null) ? e.currentToken.next : null;
+
+        boolean duplicado = (ofensor != null && ofensor == ultimo_ofensor);
+        boolean cascada = (fuente().entregados - marca_error) < 2;   //el error esta pegado al anterior: es consecuencia
+
+        ultimo_ofensor = ofensor;
+
+        if(tope_alcanzado || duplicado || cascada)
+            return;
+
+        errores.registrar_sintactico(e);
+
+        if(errores.contar(Tabla_errores.SINTACTICO) >= MAX_ERRORES)
+        {
+            errores.registrar_tope(MAX_ERRORES);
+            tope_alcanzado = true;
+        }
+    }
+
+    //Recuperacion en modo panico (se llama desde el catch de Global y Sentencia)
+    //  nivel         = tamano de la pila del arbol al entrar (se descartan los nodos que quedaron abiertos)
+    //  llaves_inicio = llaves abiertas al entrar (las que abrio la sentencia fallida hay que saltarlas)
+    //  global        = a nivel global un '}' suelto sobra y se consume; dentro de un bloque es de quien lo abrio
+    private void recuperar(ParseException e, int nivel, int llaves_inicio, boolean global)
+    {
+        reportar(e);
+
+        while(pila.size() > nivel)
+            pila.pop();
+
+        //Garantia de progreso: si se vuelve a fallar en el mismo token sin haber avanzado, se consume
+        if(getToken(1) == ultima_cabeza && getToken(1).kind != EOF)
+            getNextToken();
+
+        int prof = llaves - llaves_inicio;
+        boolean limpio = false;     //true si se termino en un limite de sentencia (';' o bloque cerrado)
+
+        while(true)
+        {
+            int k = getToken(1).kind;
+
+            if(k == EOF)
+                break;
+
+            //Empieza otra sentencia
+            if(k == AT && prof == 0)
+                break;
+
+            //Fin del bloque que contiene a la sentencia fallida
+            if(k == CLOSE && prof == 0)
+            {
+                if(global)
+                    getNextToken();
+
+                break;
+            }
+
+            getNextToken();
+
+            if(k == OPEN)
+                prof++;
+
+            else if(k == CLOSE)
+            {
+                prof--;
+
+                if(prof == 0)   //ya cerro el bloque completo que se estaba saltando
+                {
+                    saltar_else_huerfano();
+                    limpio = true;
+                    break;
+                }
+            }
+
+            else if(k == SEPARATOR && prof == 0)
+            {
+                limpio = true;
+                break;
+            }
+        }
+
+        llaves = llaves_inicio;
+        ultima_cabeza = getToken(1);
+
+        //Si se paro en un limite de sentencia lo que sigue es una sentencia nueva y sus errores son suyos.
+        //Si no (se paro en '@' o '}'), un error pegado al anterior se considera consecuencia y no se reporta
+        marca_error = limpio ? -100 : fuente().entregados;
+    }
+
+    //Si se salto un @if completo y le sigue su @else, el @else se salta tambien (si no quedaria huerfano)
+    private void saltar_else_huerfano()
+    {
+        if(getToken(1).kind == AT && getToken(2).kind == ELSE)
+        {
+            getNextToken();
+            getNextToken();
+
+            if(getToken(1).kind != OPEN)
+                return;
+
+            int prof = 0;
+
+            do
+            {
+                int k = getToken(1).kind;
+
+                if(k == EOF)
+                    return;
+
+                getNextToken();
+
+                if(k == OPEN)
+                    prof++;
+
+                else if(k == CLOSE)
+                    prof--;
+
+            } while(prof > 0);
+        }
+    }
+
+    //Falta el '}' (o hay basura antes de el): se salta hasta el '}' que cierra este bloque
+    private void cerrar_bloque_con_error(ParseException e)
+    {
+        reportar(e);
+
+        int prof = 0;
+
+        while(true)
+        {
+            int k = getToken(1).kind;
+
+            if(k == EOF)
+                break;
+
+            getNextToken();
+
+            if(k == OPEN)
+                prof++;
+
+            else if(k == CLOSE)
+            {
+                if(prof == 0)
+                    break;
+
+                prof--;
+            }
+        }
+
+        llaves--;
+        marca_error = -100;
+    }
+
     static String nombre_token(int tipo)
     {
         for(java.lang.reflect.Field f : ParserConstants.class.getFields())
@@ -122,10 +312,31 @@ public class Parser
 
         Parser parser = new Parser(fuente);
 
+        //Lo que llega hasta aqui es lo que ninguna regla ni recuperacion del parser atendio
         try
         {
             parser.Programa();
+        }
 
+        catch(ParseException e)
+        {
+            errores.registrar_sintactico(e);
+        }
+
+        catch(TokenMgrError e)
+        {
+            errores.registrar_lexico_no_registrado(e);
+        }
+
+        catch(RuntimeException e)
+        {
+            //Un bug del analizador no se esconde como error del usuario
+            errores.registrar_interno(e);
+            e.printStackTrace();
+        }
+
+        if(!errores.hayErrores())
+        {
             System.out.println("Analisis sintactico: el programa es sintacticamente correcto.");
 
             if(ver_arbol)
@@ -143,9 +354,12 @@ public class Parser
             }
         }
 
-        catch(ParseException e)
+        else
         {
-            System.out.println("ERROR SINTACTICO: " + e.getMessage());
+            System.out.println("Analisis terminado con errores (" + errores.total() + "): el programa no es valido.");
+
+            if(ver_arbol)
+                System.out.println("No se genera el arbol de derivacion porque el programa tiene errores.");
         }
 
         simbolos.imprimir();
@@ -374,18 +588,30 @@ void Programa() : { abrir("Programa"); }
     { cerrar(); }
 }
 
+//LOOKAHEAD semantico: se entra a Global con cualquier token que no sea EOF.
+//Si el token no inicia una declaracion/sentencia, Global falla y se recupera en su catch
+//(sin esto un token suelto cortaria el analisis completo)
 void ListaGlobal() : { abrir("ListaGlobal"); }
 {
-    ( Global() ListaGlobal() )?
+    ( LOOKAHEAD({ sigue_global() }) Global() ListaGlobal() )?
     { cerrar(); }
 }
 
-void Global() : { abrir("Global"); }
+void Global() : { abrir("Global"); int nivel = pila.size(); int llaves_inicio = llaves; }
 {
-    (
-          <AT> GlobalArroba()
-        | SentID()
-    )
+    try
+    {
+        (
+              <AT> GlobalArroba()
+            | SentID()
+        )
+    }
+
+    catch(ParseException e)
+    {
+        recuperar(e, nivel, llaves_inicio, true);
+    }
+
     { cerrar(); }
 }
 
@@ -398,18 +624,29 @@ void GlobalArroba() : { abrir("GlobalArroba"); }
     { cerrar(); }
 }
 
+//Igual que ListaGlobal: la lista termina en '}' o en un caso del switch, cualquier otra cosa se intenta
+//como sentencia (y si no lo es, Sentencia reporta el error y se recupera)
 void ListaSentencias() : { abrir("ListaSentencias"); }
 {
-    ( Sentencia() ListaSentencias() )?
+    ( LOOKAHEAD({ sigue_sentencia() }) Sentencia() ListaSentencias() )?
     { cerrar(); }
 }
 
-void Sentencia() : { abrir("Sentencia"); }
+void Sentencia() : { abrir("Sentencia"); int nivel = pila.size(); int llaves_inicio = llaves; }
 {
-    (
-          <AT> SentArroba()
-        | SentID()
-    )
+    try
+    {
+        (
+              <AT> SentArroba()
+            | SentID()
+        )
+    }
+
+    catch(ParseException e)
+    {
+        recuperar(e, nivel, llaves_inicio, false);
+    }
+
     { cerrar(); }
 }
 
@@ -429,9 +666,24 @@ void SentArroba() : { abrir("SentArroba"); }
     { cerrar(); }
 }
 
+//Si falta el ';' pero lo que sigue ya es otra sentencia (o el fin del bloque), se reporta y se sigue
+//como si el ';' estuviera (insercion): asi un ';' olvidado no se traga la sentencia siguiente
 void TerminadorSentencia() : { abrir("TerminadorSentencia"); }
 {
-    ( <SEPARATOR> )
+    try
+    {
+        <SEPARATOR>
+    }
+
+    catch(ParseException e)
+    {
+        if(!inicio_de_sentencia(getToken(1).kind))
+            throw e;
+
+        reportar(e);
+        marca_error = fuente().entregados;
+    }
+
     { cerrar(); }
 }
 
@@ -502,8 +754,22 @@ void RestoParams() : { abrir("RestoParams"); }
 
 void Bloque() : { abrir("Bloque"); }
 {
-    ( <OPEN> ListaSentencias() <CLOSE> )
+    ( <OPEN> { llaves++; } ListaSentencias() CerrarBloque() )
     { cerrar(); }
+}
+
+//Aqui solo se llega sin '}' por fin de archivo (bloque sin cerrar) o por un 'case' dentro de un bloque normal
+void CerrarBloque() : { }
+{
+    try
+    {
+        <CLOSE> { llaves--; }
+    }
+
+    catch(ParseException e)
+    {
+        cerrar_bloque_con_error(e);
+    }
 }
 
 //Estructuras de control
@@ -530,7 +796,7 @@ void ElseOpt() : { abrir("ElseOpt"); }
 
 void SentenciaSwitch() : { abrir("SentenciaSwitch"); }
 {
-    ( <SWITCH> Expresion() <OPEN> ListaCasos() OptDefault() <CLOSE> )
+    ( <SWITCH> Expresion() <OPEN> { llaves++; } ListaCasos() OptDefault() <CLOSE> { llaves--; } )
     { cerrar(); }
 }
 
