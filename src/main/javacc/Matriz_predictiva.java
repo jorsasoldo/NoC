@@ -74,7 +74,7 @@ public class Matriz_predictiva
         regla("Global", "DeclaracionFunc", "Sentencia");
 
         regla("Sentencia", "DeclaracionVar", "DeclaracionConst", "SentenciaIf", "SentenciaSwitch", "SentenciaWhile",
-                "SentenciaFor", "SentenciaDoWhile", "SentenciaReturn", "LlamadaTools ;", "Asignacion ;");
+                "SentenciaFor", "SentenciaDoWhile", "SentenciaReturn", "SentenciaBreak", "LlamadaTools ;", "Asignacion ;");
 
         regla("Bloque", "{ ListaSent }");
         regla("ListaSent", "Sentencia ListaSent", EPS);
@@ -109,6 +109,7 @@ public class Matriz_predictiva
         regla("SentenciaDoWhile", "@do Bloque @while Expresion ;");
 
         regla("SentenciaReturn", "@return ExprOpt ;");
+        regla("SentenciaBreak", "@break ;");
         regla("ExprOpt", "Expresion", EPS);
 
         //Asignacion o llamada a funcion de usuario como sentencia
@@ -508,6 +509,7 @@ public class Matriz_predictiva
             case ParserConstants.WHILE:
             case ParserConstants.DO:
             case ParserConstants.RETURN:
+            case ParserConstants.BREAK:
             case ParserConstants.TOOLS:
                 return true;
 

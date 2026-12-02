@@ -232,6 +232,7 @@ public class Tabla_errores
             case ParserConstants.CONSTANT:
             case ParserConstants.FUNCTION:
             case ParserConstants.RETURN:
+            case ParserConstants.BREAK:
             case ParserConstants.TOOLS:
                 return true;
 

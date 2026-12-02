@@ -691,6 +691,7 @@ void SentArroba() : { abrir("SentArroba"); }
         | SentenciaWhile()
         | SentenciaDoWhile()
         | Return()
+        | Break()
         | LlamadaTools() TerminadorSentencia()
     )
     { cerrar(); }
@@ -900,6 +901,12 @@ void SentenciaDoWhile() : { abrir("SentenciaDoWhile"); }
 void Return() : { abrir("Return"); }
 {
     ( <RETURN> OptExpresion() TerminadorSentencia() )
+    { cerrar(); }
+}
+
+void Break() : { abrir("Break"); }
+{
+    ( <BREAK> TerminadorSentencia() )
     { cerrar(); }
 }
 
