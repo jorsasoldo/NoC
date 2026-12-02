@@ -9,6 +9,10 @@
     Para ver la generacion de arbol:
 
     java Parser codigo_funcional.nc -arbol
+
+    Para comprobar la eliminacion de ambiguedad (precedencia y @else):
+
+    java Parser prueba_ambiguedad.nc -arbol
  */
 
 options
@@ -198,6 +202,7 @@ TOKEN :
       | < ELSE: "else" >
       | < SWITCH: "switch" >
       | < CASE: "case" >
+      | < BREAK: "break" >
       | < DEFAULT_CASE: "default" >
 }
 
@@ -474,15 +479,21 @@ void Bloque() : { abrir("Bloque"); }
 
 //Estructuras de control
 
+//ELIMINACION DE AMBIGUEDAD LL
 void SentenciaIf() : { abrir("SentenciaIf"); }
 {
-    ( <IF> Expresion() Bloque() OptElse() )
+    ( <IF> Expresion() Bloque() ElseOpt() )
     { cerrar(); }
 }
 
 //"@else" son dos tokens (AT y ELSE) y AT tambien inicia una sentencia nueva
-//se necesitan 2 tokens de vista adelantada
-void OptElse() : { abrir("OptElse"); }
+//se necesitan 2 tokens de vista adelantada: si ve "@" "else" consume el else,
+//con cualquier otra cosa deriva epsilon
+//Dangling else: el LOOKAHEAD(2) es voraz, asi que el @else siempre se asocia al
+//@if mas cercano que todavia no tiene else (regla estandar). Ademas, como el
+//cuerpo del @if es siempre un Bloque con llaves, un @else nunca puede quedar
+//colgado entre dos @if sin delimitar
+void ElseOpt() : { abrir("ElseOpt"); }
 {
     ( LOOKAHEAD(2) <AT> <ELSE> Bloque() )?
     { cerrar(); }
@@ -603,43 +614,25 @@ void RestoArgs() : { abrir("RestoArgs"); }
 
 void Expresion() : { abrir("Expresion"); }
 {
-    ( ExpOr() )
+    ( ExpresionOr() )
     { cerrar(); }
 }
 
-void ExpOr() : { abrir("ExpOr"); }
+void ExpresionOr() : { abrir("ExpresionOr"); }
 {
-    ( ExpAnd() RestoOr() )
+    ( ExpresionAnd() ( <OR> ExpresionAnd() )* )
     { cerrar(); }
 }
 
-void RestoOr() : { abrir("RestoOr"); }
+void ExpresionAnd() : { abrir("ExpresionAnd"); }
 {
-    ( <OR> ExpAnd() RestoOr() )?
+    ( ExpresionRel() ( <AND> ExpresionRel() )* )
     { cerrar(); }
 }
 
-void ExpAnd() : { abrir("ExpAnd"); }
+void ExpresionRel() : { abrir("ExpresionRel"); }
 {
-    ( ExpRel() RestoAnd() )
-    { cerrar(); }
-}
-
-void RestoAnd() : { abrir("RestoAnd"); }
-{
-    ( <AND> ExpRel() RestoAnd() )?
-    { cerrar(); }
-}
-
-void ExpRel() : { abrir("ExpRel"); }
-{
-    ( ExpArit() OptRel() )
-    { cerrar(); }
-}
-
-void OptRel() : { abrir("OptRel"); }
-{
-    ( OpRel() ExpArit() )?
+    ( ExpresionArit() [ OpRel() ExpresionArit() ] )
     { cerrar(); }
 }
 
@@ -649,66 +642,32 @@ void OpRel() : { abrir("OpRel"); }
     { cerrar(); }
 }
 
-void ExpArit() : { abrir("ExpArit"); }
+void ExpresionArit() : { abrir("ExpresionArit"); }
 {
-    ( Termino() RestoArit() )
-    { cerrar(); }
-}
-
-void RestoArit() : { abrir("RestoArit"); }
-{
-    ( OpSuma() Termino() RestoArit() )?
-    { cerrar(); }
-}
-
-void OpSuma() : { abrir("OpSuma"); }
-{
-    ( <PLUS> | <MINUS> )
+    ( Termino() ( ( <PLUS> | <MINUS> ) Termino() )* )
     { cerrar(); }
 }
 
 void Termino() : { abrir("Termino"); }
 {
-    ( Unario() RestoTermino() )
-    { cerrar(); }
-}
-
-void RestoTermino() : { abrir("RestoTermino"); }
-{
-    ( OpMult() Unario() RestoTermino() )?
-    { cerrar(); }
-}
-
-void OpMult() : { abrir("OpMult"); }
-{
-    ( <STAR> | <SLASH> )
-    { cerrar(); }
-}
-
-void Unario() : { abrir("Unario"); }
-{
-    (
-          <NOT> Unario()
-        | <MINUS> Unario()
-        | Factor()
-    )
+    ( Factor() ( ( <STAR> | <SLASH> ) Factor() )* )
     { cerrar(); }
 }
 
 void Factor() : { abrir("Factor"); }
 {
-    (
-          <PARAM_OPEN> Expresion() <PARAM_CLOSE>
-        | Literal()
-        | <ID> LlamadaOpt()
-        | <AT> LlamadaTools()
-    )
+    ( [ <MINUS> | <NOT> ] Primario() )
     { cerrar(); }
 }
 
-void LlamadaOpt() : { abrir("LlamadaOpt"); }
+void Primario() : { abrir("Primario"); }
 {
-    ( <PARAM_OPEN> ListaArgs() <PARAM_CLOSE> )?
+    (
+          Literal()
+        | <ID> [ <PARAM_OPEN> ListaArgs() <PARAM_CLOSE> ]
+        | <AT> LlamadaTools()
+        | <PARAM_OPEN> Expresion() <PARAM_CLOSE>
+    )
     { cerrar(); }
 }
 
