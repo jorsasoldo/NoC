@@ -3,25 +3,27 @@
 
     javacc Parser.jj
     javac *.java
-    java Parser codigo_funcional.nc
-    java Parser codigo_errores.nc
+    java Menu
+
+    java Menu codigo_funcional.nc
+    java Menu codigo_errores.nc
 
     Para ver la generacion de arbol:
 
-    java Parser codigo_funcional.nc -arbol
+    java Menu codigo_funcional.nc -arbol
 
     Para comprobar la eliminacion de ambiguedad (precedencia y @else):
 
-    java Parser prueba_ambiguedad.nc -arbol
+    java Menu prueba_ambiguedad.nc -arbol
 
     Para ver la matriz predictiva LL(1) (producciones, FIRST, FOLLOW, matriz y verificacion)
     y guardar matriz_predictiva.csv y first_follow.csv:
 
-    java Parser codigo_funcional.nc -matriz
+    java Menu codigo_funcional.nc -matriz
 
     Para ver la traza del analisis LL(1) dirigido por la matriz (pila, token y accion):
 
-    java Parser prueba_traza.nc -traza
+    java Menu prueba_traza.nc -traza
  */
 
 options
@@ -322,6 +324,7 @@ public class Parser
         boolean ver_arbol = tiene(args, "-arbol");
         boolean ver_matriz = tiene(args, "-matriz");
         boolean ver_traza = tiene(args, "-traza");
+        boolean abrir_visor = !tiene(args, "-sinvisor");   //abre el arbol (.svg) en Edge y los CSV de la matriz en Excel
 
         Tabla_errores errores = new Tabla_errores();
         Tabla_simbolos simbolos = new Tabla_simbolos();
@@ -370,6 +373,9 @@ public class Parser
 
                 System.out.println("Nodos del arbol: " + Arbol_derivacion.contar(parser.getRaiz()));
                 System.out.println("Codigo Mermaid guardado en: " + salida);
+
+                if(abrir_visor)
+                    Visor_arbol.generar_y_abrir(salida);
             }
         }
 
@@ -392,10 +398,30 @@ public class Parser
             if(ver_matriz)
             {
                 matriz.imprimir();
-                matriz.guardar_csv("matriz_predictiva.csv", "first_follow.csv");
 
-                System.out.println();
-                System.out.println("Archivos guardados: matriz_predictiva.csv, first_follow.csv");
+                boolean csv_guardados = false;
+
+                //En Windows un CSV abierto en Excel esta bloqueado y no se puede sobrescribir
+                try
+                {
+                    matriz.guardar_csv("matriz_predictiva.csv", "first_follow.csv");
+                    csv_guardados = true;
+                }
+
+                catch(java.io.IOException e)
+                {
+                    System.out.println();
+                    System.out.println("No se pudieron guardar los CSV (si estan abiertos en Excel, cierralos y vuelve a intentar): " + e);
+                }
+
+                if(csv_guardados)
+                {
+                    System.out.println();
+                    System.out.println("Archivos guardados: matriz_predictiva.csv, first_follow.csv");
+
+                    if(abrir_visor)
+                        Visor_csv.abrir_en_excel("matriz_predictiva.csv", "first_follow.csv");
+                }
             }
 
             if(ver_traza)
